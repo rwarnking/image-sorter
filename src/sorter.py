@@ -18,6 +18,7 @@ from win32_setctime import setctime
 
 META = 1
 NAME = 2
+JPEG_EXTENSIONS = (".jpg", ".jpeg")
 
 
 class Sorter:
@@ -93,8 +94,8 @@ class Sorter:
             if len(os.listdir(file_dir)) == 0:
                 messagebox.showinfo(message=f"Found empty folder: {file_dir}!", title="Error")
 
-            # Sort file list so that the .jpg are in the front and getting processed first
-            self.filelist.sort(key=lambda f: os.path.splitext(f)[1].lower() != ".jpg")
+            # Process JPEGs before their same-name sidecars.
+            self.filelist.sort(key=lambda f: os.path.splitext(f)[1].lower() not in JPEG_EXTENSIONS)
 
             # Iterate the files
             for idx, file in enumerate(self.filelist):
@@ -113,7 +114,7 @@ class Sorter:
         For this the date of the file is extracted by either parsing the filename or
         using the metadata. In case no date could be extracted the file is moved/copied
         to a misc folder. Otherwise the date is used to query the database for an event.
-        Should the file be a .jpg the metadata is used to obtain information of the artist.
+        For JPEG files the metadata is used to obtain information about the artist.
         With the date and artist information the event might be determined.
         Following this a subevent might also be obtained.
         Finally the new filename is generated, the folder are created and the file is moved.
@@ -132,7 +133,6 @@ class Sorter:
         # Get name and extension of file
         f_name_old, f_ext = os.path.splitext(f_name_cpl_old)
         f_ext = f_ext.lower()
-        f_name_cpl_old = f_name_old + f_ext
 
         # Parse date from either metadata or file name
         f_date = self.get_img_date(src_dir, f_name_cpl_old, f_ext)
@@ -146,7 +146,7 @@ class Sorter:
             ##################
             # JPG processing #
             ##################
-            if f_ext == ".jpg" or f_ext == ".jpeg":
+            if f_ext in JPEG_EXTENSIONS:
                 # Get all available file information from metadata
                 a_name1, a_make, a_model = self.get_img_artist(src_dir, f_name_cpl_old)
                 # Afterwards get event data
@@ -176,7 +176,7 @@ class Sorter:
             ######################
             # Non JPG processing #
             ######################
-            # If the file is not a .jpg use the date to extract the event
+            # For other files use the date to extract the event
             else:
                 e_id, e_title, e_start, e_end = self.get_event_by_date(f_name_cpl_old, f_date)
 
@@ -279,8 +279,12 @@ class Sorter:
                     continue
                 # Extract file ending
                 tmp_name, tmp_ext = os.path.splitext(file.lower())
-                # If the file has the same name but is a different file and is not a .jpg
-                if tmp_name == f_name_old.lower() and tmp_ext != ".jpg" and tmp_ext != f_ext:
+                # Each JPEG needs its own metadata lookup, even when the stem matches.
+                if (
+                    tmp_name == f_name_old.lower()
+                    and tmp_ext not in JPEG_EXTENSIONS
+                    and tmp_ext != f_ext
+                ):
                     count += 1
                     self.move_or_copy_image(tgt_dir, src_dir, file, f_name_new + tmp_ext)
                     self.filelist[file_idx + idx + 1] = None
@@ -291,7 +295,7 @@ class Sorter:
         # Modify metadata #
         ###################
         # Only modifies the file in the new folder not the original
-        if self.modify_meta > 0 and (f_ext == ".jpg" or f_ext == ".jpeg"):
+        if self.modify_meta > 0 and f_ext in JPEG_EXTENSIONS:
 
             meta_fields = [
                 {"dict": "0th", "key": piexif.ImageIFD.ImageDescription, "value": e_title},
@@ -567,7 +571,7 @@ class Sorter:
 
     def get_img_artist(self, src_dir: str, f_name: str):
         """Collect and return the image artist information."""
-        assert f_name.endswith(".jpg") or f_name.endswith(".jpeg")
+        assert f_name.lower().endswith(JPEG_EXTENSIONS)
         try:
             exif_dict = piexif.load(join(src_dir, f_name))
             # If present get the artist from metadata
@@ -615,7 +619,7 @@ class Sorter:
     def get_img_date_by_metadata(self, source_dir: str, file: str, file_extension: str):
         """Parse the image date from the exif metadata of the given file."""
         # Check if the file has metadata that can be parsed
-        if file_extension == ".jpg" or file_extension == ".jpeg":
+        if file_extension in JPEG_EXTENSIONS:
             try:
                 exif_dict = piexif.load(join(source_dir, file))
                 # https://www.ffsf.de/threads/exif-datetimeoriginal-oder-datetimedigitized.9913/

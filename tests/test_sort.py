@@ -9,8 +9,10 @@ import re
 import shutil
 import unittest
 from os.path import isfile, join
+from tempfile import TemporaryDirectory
 from tkinter import Tk
 from typing import Any
+from unittest.mock import patch
 
 import piexif
 from database import Database
@@ -23,6 +25,36 @@ IMAGE_FOLDER = "test_images"
 
 
 class TestSort(unittest.TestCase):
+    def test_jpeg_files_are_processed_before_sidecars(self):
+        window = Tk()
+        window.withdraw()
+        self.addCleanup(window.destroy)
+
+        with TemporaryDirectory() as source, TemporaryDirectory() as target:
+            samples = join(os.path.dirname(__file__), "samples")
+            photos = ["first.jpeg", "second.jpg", "second.jpeg", "third.JPEG"]
+            for name in photos:
+                shutil.copyfile(join(samples, "sample.jpg"), join(source, name))
+            shutil.copyfile(join(samples, "sample.raw"), join(source, "first.raw"))
+
+            meta_info = MetaInformation()
+            meta_info.set_dirs(source, target, source, target)
+            meta_info.in_signature.set("Metadata only")
+            meta_info.modify_meta.set(0)
+            meta_info.recursive.set(0)
+            meta_info.process_samename.set(1)
+
+            # Put the RAW file first regardless of the filesystem's directory order.
+            with patch("os.listdir", return_value=["first.raw"] + photos):
+                with patch("piexif.load", wraps=piexif.load) as read_exif:
+                    Sorter(meta_info).run()
+
+            self.assertCountEqual(
+                [call.args[0] for call in read_exif.call_args_list],
+                [join(source, name) for name in photos],
+            )
+            self.assertCountEqual(os.listdir(join(target, "misc")), photos + ["first.raw"])
+
     def test_run(self):
         TEST_DIR = os.path.dirname(os.path.abspath(__file__))
         DB_DIR = join(TEST_DIR, "test_dbs")
